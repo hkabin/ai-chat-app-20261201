@@ -15,6 +15,10 @@ export type InspectorRecord = {
 
 let replaceMissing = false;
 
+export function resetInspectorCache() {
+  replaceMissing = false;
+}
+
 export function readLocalInspector(): InspectorRecord | null {
   if (typeof window === "undefined") return null;
   try {

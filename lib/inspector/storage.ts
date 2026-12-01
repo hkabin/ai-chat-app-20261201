@@ -1,5 +1,11 @@
 import { resumeInspectorServers } from "@/lib/inspector/api";
-import { loadInspector, readLocalInspector, saveInspector, type InspectorRecord } from "@/lib/inspector/persist";
+import {
+  loadInspector,
+  readLocalInspector,
+  resetInspectorCache,
+  saveInspector,
+  type InspectorRecord,
+} from "@/lib/inspector/persist";
 import type { InspectorServer } from "@/lib/inspector/types";
 import { migrateLocalStorage } from "@/lib/storage/migrate";
 
@@ -16,6 +22,7 @@ let memory: InspectorMemory = EMPTY;
 let hydrateStarted = false;
 let resumeRequested = false;
 let resumeStarted = false;
+let generation = 0;
 let tail: Promise<void> = Promise.resolve();
 let dirty = false;
 
@@ -25,12 +32,26 @@ export function subscribeInspector(listener: () => void) {
 }
 
 export function getInspectorMemory(): InspectorMemory {
-  if (typeof window === "undefined") return EMPTY;
-  if (!hydrateStarted) {
-    hydrateStarted = true;
-    void hydrate();
-  }
-  return memory;
+  return typeof window === "undefined" ? EMPTY : memory;
+}
+
+export function openInspectorMemory() {
+  if (typeof window === "undefined" || hydrateStarted) return;
+  hydrateStarted = true;
+  const generationAtStart = generation;
+  void hydrate(generationAtStart);
+}
+
+export function resetInspectorMemory() {
+  generation += 1;
+  dirty = false;
+  hydrateStarted = false;
+  resumeRequested = false;
+  resumeStarted = false;
+  tokens.clear();
+  memory = { selectedId: null, servers: [], hydrated: false, storageError: false };
+  resetInspectorCache();
+  emit();
 }
 
 export function getInspectorServerMemory(): InspectorMemory {
@@ -61,35 +82,36 @@ export function updateInspectorMemory(updater: (current: InspectorMemory) => Ins
 export function resumeStoredSessions() {
   if (typeof window === "undefined") return;
   resumeRequested = true;
-  if (!memory.hydrated) {
-    getInspectorMemory();
-    return;
-  }
+  if (!memory.hydrated) return;
   startResume();
 }
 
-async function hydrate() {
+async function hydrate(generationAtStart: number) {
   try {
-    await hydrateFromStore();
+    await hydrateFromStore(generationAtStart);
   } catch {
+    if (generationAtStart !== generation) return;
     memory = { selectedId: null, servers: [], hydrated: true, storageError: true };
     emit();
     if (resumeRequested) startResume();
   }
 }
 
-async function hydrateFromStore() {
+async function hydrateFromStore(generationAtStart: number) {
   const migrated = await migrateLocalStorage();
+  if (generationAtStart !== generation) return;
   if (!migrated) {
     const local = readLocalInspector();
     memory = { ...(local ?? { selectedId: null, servers: [] }), hydrated: true, storageError: true };
   } else {
     const result = await loadInspector();
+    if (generationAtStart !== generation) return;
     memory = result.record
       ? { ...result.record, hydrated: true, storageError: result.error }
       : { selectedId: null, servers: [], hydrated: true, storageError: true };
   }
   emit();
+  if (generationAtStart !== generation) return;
   if (resumeRequested) startResume();
 }
 
@@ -124,14 +146,15 @@ function resumedServer(
 
 function queueSave() {
   dirty = true;
+  const generationAtSave = generation;
   tail = tail
     .then(async () => {
-      if (!dirty) return;
+      if (generationAtSave !== generation || !dirty) return;
       dirty = false;
       const servers = memory.servers;
       const selectedId = memory.selectedId;
       const saved = await saveInspector(servers, selectedId);
-      if (dirty || memory.storageError === !saved) return;
+      if (generationAtSave !== generation || dirty || memory.storageError === !saved) return;
       memory = { ...memory, storageError: !saved };
       emit();
     })

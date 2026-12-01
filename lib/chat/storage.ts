@@ -11,6 +11,10 @@ const MAX_STORED_CHATS = 40;
 
 let replaceMissing = false;
 
+export function resetLibraryCache() {
+  replaceMissing = false;
+}
+
 export function readLocalLibrary(): StoredLibrary | null {
   if (typeof window === "undefined") return null;
   try {
@@ -27,9 +31,12 @@ export function readLocalLibrary(): StoredLibrary | null {
 export async function loadLibrary(): Promise<{ library: StoredLibrary | null; error: boolean }> {
   const supabase = getSupabase();
   if (!supabase) return { library: null, error: true };
+  const userId = await currentUserId(supabase);
+  if (!userId) return { library: null, error: true };
   const { data: chatData, error: chatError } = await supabase
     .from("chats")
     .select("id, title, summarized, created_at, updated_at")
+    .eq("user_id", userId)
     .order("updated_at", { ascending: false })
     .limit(MAX_STORED_CHATS);
   if (chatError || !Array.isArray(chatData)) return { library: null, error: true };
@@ -45,9 +52,9 @@ export async function loadLibrary(): Promise<{ library: StoredLibrary | null; er
     messages: (grouped.get(chat.id) ?? []).slice(-MAX_STORED_MESSAGES),
   }));
   const { data: state, error: stateError } = await supabase
-    .from("ui_state")
+    .from("user_state")
     .select("active_chat_id")
-    .eq("id", 1)
+    .eq("user_id", userId)
     .maybeSingle();
   if (stateError) return { library: null, error: true };
   const activeRaw = state && typeof state.active_chat_id === "string" ? state.active_chat_id : "";
@@ -64,18 +71,27 @@ export async function saveLibrary(library: StoredLibrary): Promise<boolean> {
   }
   const supabase = getSupabase();
   if (!supabase) return false;
-  if (!(await upsertChats(supabase, prepared.chats))) return false;
-  if (replaceMissing && !(await deleteMissingChats(supabase, prepared.chats.map((chat) => chat.id)))) return false;
-  const { error } = await supabase.from("ui_state").upsert({ id: 1, active_chat_id: prepared.activeId || null });
+  const userId = await currentUserId(supabase);
+  if (!userId) return false;
+  if (!(await upsertChats(supabase, prepared.chats, userId))) return false;
+  if (replaceMissing && !(await deleteMissingChats(supabase, prepared.chats.map((chat) => chat.id), userId))) {
+    return false;
+  }
+  const { error } = await supabase.from("user_state").upsert({
+    user_id: userId,
+    active_chat_id: prepared.activeId || null,
+  });
   return !error;
 }
 
 export async function mergeLibrary(library: StoredLibrary): Promise<boolean> {
   const supabase = getSupabase();
   if (!supabase) return false;
+  const userId = await currentUserId(supabase);
+  if (!userId) return false;
   const prepared = prepareLibrary(library);
-  if (!(await upsertChats(supabase, prepared.chats))) return false;
-  return fillActiveChat(supabase, prepared.activeId);
+  if (!(await upsertChats(supabase, prepared.chats, userId))) return false;
+  return fillActiveChat(supabase, userId, prepared.activeId);
 }
 
 function writeLocalLibrary(library: StoredLibrary): boolean {
@@ -98,38 +114,52 @@ function prepareLibrary(library: StoredLibrary): StoredLibrary {
   return { activeId, chats };
 }
 
-async function upsertChats(supabase: SupabaseClient, chats: StoredChat[]): Promise<boolean> {
+async function currentUserId(supabase: SupabaseClient): Promise<string | null> {
+  const { data } = await supabase.auth.getSession();
+  return data.session?.user.id ?? null;
+}
+
+async function upsertChats(supabase: SupabaseClient, chats: StoredChat[], userId: string): Promise<boolean> {
   if (chats.length === 0) return true;
-  const { error } = await supabase.from("chats").upsert(chats.map(toChatRow));
+  const { error } = await supabase.from("chats").upsert(chats.map((chat) => toChatRow(chat, userId)));
   if (error) return false;
   const ids = chats.map((chat) => chat.id);
   const { error: deleteError } = await supabase.from("messages").delete().in("chat_id", ids);
   if (deleteError) return false;
-  const rows = toMessageRows(chats);
+  const rows = toMessageRows(chats, userId);
   if (rows.length === 0) return true;
   const { error: insertError } = await supabase.from("messages").insert(rows);
   return !insertError;
 }
 
-async function deleteMissingChats(supabase: SupabaseClient, ids: string[]): Promise<boolean> {
+async function deleteMissingChats(supabase: SupabaseClient, ids: string[], userId: string): Promise<boolean> {
   const query =
     ids.length === 0
-      ? supabase.from("chats").delete().not("id", "is", null)
-      : supabase.from("chats").delete().not("id", "in", `(${ids.join(",")})`);
+      ? supabase.from("chats").delete().eq("user_id", userId)
+      : supabase.from("chats").delete().eq("user_id", userId).not("id", "in", `(${ids.join(",")})`);
   const { error } = await query;
   return !error;
 }
 
-async function fillActiveChat(supabase: SupabaseClient, activeId: string): Promise<boolean> {
+async function fillActiveChat(supabase: SupabaseClient, userId: string, activeId: string): Promise<boolean> {
   if (!activeId) return true;
-  const { data, error } = await supabase.from("ui_state").select("active_chat_id").eq("id", 1).maybeSingle();
+  const { data, error } = await supabase
+    .from("user_state")
+    .select("active_chat_id")
+    .eq("user_id", userId)
+    .maybeSingle();
   if (error) return false;
   if (!data) {
-    const { error: insertError } = await supabase.from("ui_state").insert({ id: 1, active_chat_id: activeId });
+    const { error: insertError } = await supabase
+      .from("user_state")
+      .insert({ user_id: userId, active_chat_id: activeId });
     return !insertError;
   }
   if (data.active_chat_id) return true;
-  const { error: updateError } = await supabase.from("ui_state").update({ active_chat_id: activeId }).eq("id", 1);
+  const { error: updateError } = await supabase
+    .from("user_state")
+    .update({ active_chat_id: activeId })
+    .eq("user_id", userId);
   return !updateError;
 }
 
@@ -151,9 +181,10 @@ async function loadMessages(supabase: SupabaseClient, ids: string[]): Promise<Ma
   return grouped;
 }
 
-function toChatRow(chat: StoredChat) {
+function toChatRow(chat: StoredChat, userId: string) {
   return {
     id: chat.id,
+    user_id: userId,
     title: chat.title,
     summarized: chat.summarized === true,
     created_at: chat.createdAt,
@@ -161,11 +192,12 @@ function toChatRow(chat: StoredChat) {
   };
 }
 
-function toMessageRows(chats: StoredChat[]) {
+function toMessageRows(chats: StoredChat[], userId: string) {
   return chats.flatMap((chat) =>
     chat.messages.map((message, position) => ({
       id: message.id,
       chat_id: chat.id,
+      user_id: userId,
       position,
       role: message.role,
       content: message.content,

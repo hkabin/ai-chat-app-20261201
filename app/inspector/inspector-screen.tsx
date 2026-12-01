@@ -18,6 +18,7 @@ import {
 } from "@/lib/inspector/storage";
 import type { InspectorServer, ServerDraft } from "@/lib/inspector/types";
 import { cn } from "@/lib/utils";
+import { SignOutButton } from "../sign-out-button";
 import { ExportDialog, ImportDialog } from "./config-dialog";
 import { ServerDetail } from "./server-detail";
 import { ServerDialog } from "./server-dialog";
@@ -178,16 +179,19 @@ export function InspectorScreen() {
           <PanelLeft />
         </Button>
         <h1 className="text-base font-semibold">MCP Inspector</h1>
-        <Link href="/" className={cn(buttonVariants({ variant: "ghost", size: "sm" }), "ml-auto")}>
-          <ArrowLeft />
-          채팅
-        </Link>
+        <div className="ml-auto flex items-center gap-1">
+          <Link href="/" className={cn(buttonVariants({ variant: "ghost", size: "sm" }))}>
+            <ArrowLeft />
+            채팅
+          </Link>
+          <SignOutButton />
+        </div>
       </header>
       <div className="border-b border-border bg-muted px-4 py-2 text-sm text-muted-foreground">
         <p className="flex items-start gap-2">
           <Info className="mt-0.5 size-4 shrink-0" />
           <span>
-            서버 목록은 이 앱을 여는 사람과 공유됩니다. CLOUDFLARE_ACCOUNT_ID와 CLOUDFLARE_API_TOKEN은 이 브라우저에만
+            서버 목록은 로그인한 사람과 공유됩니다. CLOUDFLARE_ACCOUNT_ID와 CLOUDFLARE_API_TOKEN은 이 브라우저에만
             남고, 다른 환경 변수와 헤더 값은 저장하지 않습니다. 공용 PC에서는 명령, URL, 토큰, 개인정보를 입력하지
             마세요.
           </span>

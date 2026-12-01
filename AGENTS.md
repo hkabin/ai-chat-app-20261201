@@ -32,7 +32,7 @@
 - 상태는 React state와 작은 훅으로 충분하면 전역 스토어를 추가하지 않는다.
 - UI는 shadcn/ui `base-nova`와 Tailwind CSS v4를 쓴다. 아이콘은 `lucide-react`만 쓴다. 세부 규칙은 [components/AGENTS.md](./components/AGENTS.md)를 따른다.
 - 색은 `app/globals.css`의 CSS 변수를 쓴다. 다크 모드는 `.dark` 클래스다.
-- 대화와 MCP 서버 메타는 Supabase에 저장한다. 대화는 여러 개를 저장하고, 화면에서 채팅을 만들거나 삭제한다. MCP 서버 메타는 비밀값을 빼고 저장한다. `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN` 값만 localStorage에 남긴다. 데이터는 앱을 여는 사람과 공유된다. 공용 PC에서 민감정보 저장을 경고하는 배너를 둔다.
+- 이메일로 로그인한 뒤에만 채팅과 Inspector를 연다. 대화는 그 계정의 `chats`, `messages`, `user_state`에 저장하고, 화면에서 채팅을 만들거나 삭제한다. MCP 서버 목록과 선택한 서버는 로그인한 사람이 함께 보는 `mcp_servers`, `ui_state`에 둔다. MCP 서버 메타는 비밀값을 빼고 저장한다. `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN` 값만 localStorage에 남긴다. 공용 PC에서 민감정보 저장을 경고하는 배너를 둔다.
 - 채팅 화면은 상단의 모델·서버 진입, 본문 타임라인(사용자/AI 버블, MCP 결과 카드), 하단 입력으로 구성한다. 입력의 `/`는 프롬프트 힌트 전용이다.
 - 스트리밍은 첫 청크를 빨리 보여주고 로딩과 오류를 구분한다. 오류에는 재시도 동작을 둔다.
 - 로그에서는 비밀 필드를 마스킹한다.

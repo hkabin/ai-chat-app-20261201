@@ -16,6 +16,7 @@ import { cn } from "@/lib/utils";
 import { ChatComposer } from "./chat-composer";
 import { ChatSidebar } from "./chat-sidebar";
 import { ChatTimeline } from "./chat-timeline";
+import { SignOutButton } from "./sign-out-button";
 
 export function ChatScreen({ model }: { model: string }) {
   const chat = useChat();
@@ -52,7 +53,10 @@ export function ChatScreen({ model }: { model: string }) {
       <div className="border-b border-border bg-muted px-4 py-2 text-sm text-muted-foreground">
         <p className="flex items-start gap-2">
           <Info className="mt-0.5 size-4 shrink-0" />
-          <span>대화는 이 앱을 여는 사람과 공유됩니다. 공용 PC에서는 비밀번호나 개인정보를 남기지 마세요.</span>
+          <span>
+            대화는 이 계정에 저장됩니다. 서버 목록은 로그인한 사람과 공유됩니다. 공용 PC에서는 비밀번호나 개인정보를
+            남기지 마세요.
+          </span>
         </p>
         {chat.storageError ? (
           <p className="mt-1 text-destructive">대화를 저장하지 못했습니다.</p>
@@ -122,6 +126,7 @@ export function ChatScreen({ model }: { model: string }) {
                   <ScanSearch />
                   Inspector
                 </Link>
+                <SignOutButton />
               </div>
             </div>
             {panel === "model" ? (

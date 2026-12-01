@@ -1,4 +1,4 @@
-import { loadLibrary, readLocalLibrary, saveLibrary, titleFromMessages } from "@/lib/chat/storage";
+import { loadLibrary, readLocalLibrary, resetLibraryCache, saveLibrary, titleFromMessages } from "@/lib/chat/storage";
 import { normalizeManualTitle, normalizeSummaryTitle } from "@/lib/chat/title";
 import type { ChatMessage, StoredChat } from "@/lib/chat/types";
 import { migrateLocalStorage } from "@/lib/storage/migrate";
@@ -21,6 +21,7 @@ let snapshot: SessionSnapshot = SERVER_SNAPSHOT;
 let saveTimer = 0;
 let listening = false;
 let hydrateStarted = false;
+let generation = 0;
 let tail: Promise<void> = Promise.resolve();
 let dirty = false;
 const listeners = new Set<() => void>();
@@ -31,12 +32,25 @@ export function subscribeSession(listener: () => void) {
 }
 
 export function getSessionSnapshot(): SessionSnapshot {
-  if (typeof window === "undefined") return SERVER_SNAPSHOT;
-  if (!hydrateStarted) {
-    hydrateStarted = true;
-    void hydrate();
-  }
-  return snapshot;
+  return typeof window === "undefined" ? SERVER_SNAPSHOT : snapshot;
+}
+
+export function openStoredSession() {
+  if (typeof window === "undefined" || hydrateStarted) return;
+  hydrateStarted = true;
+  const generationAtStart = generation;
+  void hydrate(generationAtStart);
+}
+
+export function resetStoredSession() {
+  generation += 1;
+  if (typeof window !== "undefined") window.clearTimeout(saveTimer);
+  saveTimer = 0;
+  dirty = false;
+  hydrateStarted = false;
+  snapshot = { activeId: "", chats: [], hydrated: false, storageError: false };
+  resetLibraryCache();
+  emit();
 }
 
 export function getServerSessionSnapshot(): SessionSnapshot {
@@ -149,13 +163,14 @@ export function flushSessionSave() {
   saveTimer = 0;
   if (!snapshot.hydrated) return;
   dirty = true;
+  const generationAtSave = generation;
   tail = tail
     .then(async () => {
-      if (!dirty || !snapshot.hydrated) return;
+      if (generationAtSave !== generation || !dirty || !snapshot.hydrated) return;
       dirty = false;
       const pending = { activeId: snapshot.activeId, chats: snapshot.chats };
       const saved = await saveLibrary(pending);
-      if (dirty || snapshot.storageError === !saved) return;
+      if (generationAtSave !== generation || dirty || snapshot.storageError === !saved) return;
       snapshot = { ...snapshot, storageError: !saved };
       emit();
     })
@@ -165,17 +180,19 @@ export function flushSessionSave() {
     );
 }
 
-async function hydrate() {
+async function hydrate(generationAtStart: number) {
   try {
-    await hydrateFromStore();
+    await hydrateFromStore(generationAtStart);
   } catch {
+    if (generationAtStart !== generation) return;
     snapshot = { activeId: "", chats: [], hydrated: true, storageError: true };
     emit();
   }
 }
 
-async function hydrateFromStore() {
+async function hydrateFromStore(generationAtStart: number) {
   const migrated = await migrateLocalStorage();
+  if (generationAtStart !== generation) return;
   if (!migrated) {
     const local = readLocalLibrary();
     snapshot = local
@@ -185,6 +202,7 @@ async function hydrateFromStore() {
     return;
   }
   const result = await loadLibrary();
+  if (generationAtStart !== generation) return;
   if (result.error || !result.library) {
     snapshot = { activeId: "", chats: [], hydrated: true, storageError: true };
     emit();
